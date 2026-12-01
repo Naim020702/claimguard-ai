@@ -12,4 +12,8 @@ public interface IClaimQueryService
     Task<IReadOnlyList<ClaimErrorSummaryDto>> GetRecentErrorsAsync(
         int maxResults,
         CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<ClaimErrorSummaryDto>> GetRecentFailedClaimsAsync(
+        int maxResults,
+        CancellationToken cancellationToken = default);
 }

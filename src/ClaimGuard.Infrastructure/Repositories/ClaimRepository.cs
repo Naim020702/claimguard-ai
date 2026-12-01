@@ -40,4 +40,19 @@ public sealed class ClaimRepository : IClaimRepository
 
         return errorClaims;
     }
+
+    public async Task<IReadOnlyList<Claim>> GetRecentFailedClaimsAsync(
+        int maxResults,
+        CancellationToken cancellationToken = default)
+    {
+        List<Claim> failedClaims = await _dbContext.Claims
+            .AsNoTracking()
+            .Include(claim => claim.Policy)
+            .Where(claim => claim.Status == ClaimStatus.ErrorValidation || claim.Status == ClaimStatus.Rejected)
+            .OrderByDescending(claim => claim.CreatedAtUtc)
+            .Take(maxResults)
+            .ToListAsync(cancellationToken);
+
+        return failedClaims;
+    }
 }

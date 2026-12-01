@@ -88,6 +88,29 @@ public sealed class ClaimQueryService : IClaimQueryService
         return summaries;
     }
 
+    public async Task<IReadOnlyList<ClaimErrorSummaryDto>> GetRecentFailedClaimsAsync(
+        int maxResults,
+        CancellationToken cancellationToken = default)
+    {
+        if (maxResults < MinErrorResults || maxResults > MaxErrorResults)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(maxResults),
+                maxResults,
+                $"The maximum number of failed claim records must be between {MinErrorResults} and {MaxErrorResults}.");
+        }
+
+        IReadOnlyList<Claim> failedClaims = await _claimRepository.GetRecentFailedClaimsAsync(maxResults, cancellationToken);
+        List<ClaimErrorSummaryDto> summaries = new List<ClaimErrorSummaryDto>(failedClaims.Count);
+
+        foreach (Claim claim in failedClaims)
+        {
+            summaries.Add(MapToErrorSummaryDto(claim));
+        }
+
+        return summaries;
+    }
+
     private static ClaimDto MapToClaimDto(Claim claim)
     {
         string policyNumber = claim.Policy?.PolicyNumber ?? string.Empty;
