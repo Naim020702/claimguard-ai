@@ -7,6 +7,9 @@ namespace ClaimGuard.Application.Services;
 
 public sealed class AuditLogService : IAuditLogService
 {
+    public const int MinAuditResults = 1;
+    public const int MaxAuditResults = 100;
+
     private readonly IAuditLogRepository _auditLogRepository;
     private readonly TimeProvider _timeProvider;
 
@@ -55,6 +58,29 @@ public sealed class AuditLogService : IAuditLogService
         }
 
         IReadOnlyList<AuditLog> auditLogs = await _auditLogRepository.GetByClaimIdAsync(claimId, cancellationToken);
+        List<AuditLogDto> result = new List<AuditLogDto>(auditLogs.Count);
+
+        foreach (AuditLog auditLog in auditLogs)
+        {
+            result.Add(MapToDto(auditLog));
+        }
+
+        return result;
+    }
+
+    public async Task<IReadOnlyList<AuditLogDto>> GetRecentAsync(
+        int maxResults,
+        CancellationToken cancellationToken = default)
+    {
+        if (maxResults < MinAuditResults || maxResults > MaxAuditResults)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(maxResults),
+                maxResults,
+                $"The maximum number of audit log entries must be between {MinAuditResults} and {MaxAuditResults}.");
+        }
+
+        IReadOnlyList<AuditLog> auditLogs = await _auditLogRepository.GetRecentAsync(maxResults, cancellationToken);
         List<AuditLogDto> result = new List<AuditLogDto>(auditLogs.Count);
 
         foreach (AuditLog auditLog in auditLogs)

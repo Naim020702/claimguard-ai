@@ -35,4 +35,17 @@ public sealed class AuditLogRepository : IAuditLogRepository
 
         return logs;
     }
+
+    public async Task<IReadOnlyList<AuditLog>> GetRecentAsync(
+        int maxResults,
+        CancellationToken cancellationToken = default)
+    {
+        List<AuditLog> logs = await _dbContext.AuditLogs
+            .AsNoTracking()
+            .OrderByDescending(auditLog => auditLog.TimestampUtc)
+            .Take(maxResults)
+            .ToListAsync(cancellationToken);
+
+        return logs;
+    }
 }

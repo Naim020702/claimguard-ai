@@ -22,4 +22,10 @@
     <ProjectReference Include="..\ClaimGuard.Infrastructure\ClaimGuard.Infrastructure.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Update="Runbooks\**\*.md">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
 </Project>

@@ -7,33 +7,42 @@ namespace ClaimGuard.Application.Services;
 
 public sealed class ClaimAssistantService : IClaimAssistantService
 {
-    public const string GetClaimByNumberToolName = "get_claim_by_number";
-    public const string GetRecentFailedClaimsToolName = "get_recent_failed_claims";
+    public const string GetClaimByNumberToolName = ClaimDiagnosticTools.GetClaimByNumberToolName;
+    public const string GetRecentFailedClaimsToolName = ClaimDiagnosticTools.GetRecentFailedClaimsToolName;
+    public const string SearchRunbooksToolName = ClaimDiagnosticTools.SearchRunbooksToolName;
+    public const string AssistantDiagnosisAuditAction = "AI_ASSISTANT_DIAGNOSIS";
+    public const string AssistantAuditOperator = "support-analyst";
+    public const string NoToolsInvokedLabel = "none";
     public const float DefaultTemperature = 0.1f;
     public const string EmptyResponseFallback = "No fue posible generar un diagnóstico técnico con los datos actuales.";
 
     public const string SystemPrompt =
         "Eres un Ingeniero de Soporte Técnico Nivel 2 de ClaimGuard AI, especialista en diagnóstico de reclamos y garantías empresariales. " +
-        "REGLAS ESTRICTAS DE OPERACIÓN: " +
-        "1. Debes basar tus respuestas EXCLUSIVAMENTE en los datos reales devueltos por las herramientas conectadas a SQL Server (get_claim_by_number y get_recent_failed_claims). " +
-        "2. Está terminantemente prohibido inventar, suponer o extrapolar números de reclamo, pólizas, nombres de clientes, IMEIs, fechas o códigos de error. Si la herramienta indica que el reclamo no existe, infórmalo de manera explícita. " +
-        "3. Explica con precisión y claridad técnica qué ocurrió con el reclamo consultado: estado actual, póliza vinculada, comparación de datos (como IMEI registrado vs reportado o vigencia) y el significado operativo del código de error reportado.";
+        "FLUJO OBLIGATORIO DE TRABAJO: " +
+        "1. Primero consulta SIEMPRE los datos reales del reclamo en SQL Server utilizando get_claim_by_number o get_recent_failed_claims. Nunca inventes números de reclamo, pólizas, clientes, IMEIs ni fechas; si el reclamo no existe en SQL Server, infórmalo explícitamente. " +
+        "2. Segundo, según el código de error técnico (por ejemplo ERR_IMEI_MISMATCH, ERR_POLICY_EXPIRED, ERR_DUPLICATE_CLAIM, ERR_COVERAGE_EXCLUDED) o incidente detectado, invoca OBLIGATORIAMENTE search_runbooks para obtener el procedimiento operativo oficial vigente. " +
+        "3. Tercero, entrega siempre tu respuesta en español estructurada con estas cuatro secciones exactas: " +
+        "**Estado en Base de Datos**, **Causa Raíz**, **Pasos de Remediación** (citando explícitamente el archivo fuente del runbook consultado, p. ej. runbook-imei-validation.md) y **Nivel de Escalamiento**.";
 
     private readonly IChatClient _chatClient;
     private readonly ClaimDiagnosticTools _diagnosticTools;
+    private readonly IAuditLogService _auditLogService;
     private readonly TimeProvider _timeProvider;
 
     public ClaimAssistantService(
         IChatClient chatClient,
         ClaimDiagnosticTools diagnosticTools,
+        IAuditLogService auditLogService,
         TimeProvider timeProvider)
     {
         ArgumentNullException.ThrowIfNull(chatClient);
         ArgumentNullException.ThrowIfNull(diagnosticTools);
+        ArgumentNullException.ThrowIfNull(auditLogService);
         ArgumentNullException.ThrowIfNull(timeProvider);
 
         _chatClient = chatClient;
         _diagnosticTools = diagnosticTools;
+        _auditLogService = auditLogService;
         _timeProvider = timeProvider;
     }
 
@@ -64,13 +73,18 @@ public sealed class ClaimAssistantService : IClaimAssistantService
             _diagnosticTools.GetRecentFailedClaimsAsync,
             GetRecentFailedClaimsToolName);
 
+        AIFunction searchRunbooksFunction = AIFunctionFactory.Create(
+            _diagnosticTools.SearchRunbooksAsync,
+            SearchRunbooksToolName);
+
         ChatOptions chatOptions = new ChatOptions
         {
             Temperature = DefaultTemperature,
             Tools = new List<AITool>
             {
                 getClaimByNumberFunction,
-                getRecentFailedClaimsFunction
+                getRecentFailedClaimsFunction,
+                searchRunbooksFunction
             }
         };
 
@@ -80,8 +94,51 @@ public sealed class ClaimAssistantService : IClaimAssistantService
             ? EmptyResponseFallback
             : response.Text.Trim();
 
+        string invokedToolsSummary = BuildInvokedToolsSummary(response);
+
+        CreateAuditLogRequestDto auditRequest = new CreateAuditLogRequestDto(
+            _diagnosticTools.LastConsultedClaimId,
+            AssistantDiagnosisAuditAction,
+            AssistantAuditOperator,
+            $"Question: {normalizedQuestion} | Tools: {invokedToolsSummary} | Answer: {answer}");
+
+        await _auditLogService.RecordAsync(auditRequest, cancellationToken);
+
         DateTime timestampUtc = _timeProvider.GetUtcNow().UtcDateTime;
 
         return new DiagnoseClaimResponseDto(answer, timestampUtc);
+    }
+
+    private string BuildInvokedToolsSummary(ChatResponse response)
+    {
+        List<string> collectedTools = new List<string>();
+
+        foreach (string executedTool in _diagnosticTools.GetInvokedTools())
+        {
+            if (!collectedTools.Contains(executedTool))
+            {
+                collectedTools.Add(executedTool);
+            }
+        }
+
+        foreach (ChatMessage message in response.Messages)
+        {
+            foreach (AIContent contentItem in message.Contents)
+            {
+                if (contentItem is FunctionCallContent functionCall &&
+                    !string.IsNullOrWhiteSpace(functionCall.Name) &&
+                    !collectedTools.Contains(functionCall.Name))
+                {
+                    collectedTools.Add(functionCall.Name);
+                }
+            }
+        }
+
+        if (collectedTools.Count == 0)
+        {
+            return NoToolsInvokedLabel;
+        }
+
+        return string.Join(", ", collectedTools);
     }
 }

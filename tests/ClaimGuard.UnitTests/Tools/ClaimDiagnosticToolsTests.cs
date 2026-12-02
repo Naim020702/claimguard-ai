@@ -27,6 +27,12 @@ public sealed class ClaimDiagnosticToolsTests
     private const string ExpectedErrorDetail = "El IMEI reportado no coincide con el IMEI asegurado.";
     private const string ExpectedFoundMessage = "Reclamo 'CLM-2026-0002' localizado con estado 'ErrorValidation'.";
     private const string ExpectedNotFoundMessage = "No existe ningún reclamo registrado en SQL Server con el número 'CLM-2026-9999'.";
+    private const string RawRunbookQuery = "  ERR_IMEI_MISMATCH factura compra  ";
+    private const string TrimmedRunbookQuery = "ERR_IMEI_MISMATCH factura compra";
+    private const string ExpectedRunbookFile = "runbook-imei-validation.md";
+    private const string ExpectedRunbookSection = "Verificación de Factura de Compra y Reemplazos Previos";
+    private const string ExpectedRunbookContent = "Solicitar factura fiscal original de 15 dígitos.";
+    private const float ExpectedSimilarityScore = 0.94f;
     private const int ExpectedMaxResults = 2;
 
     [Fact]
@@ -34,6 +40,7 @@ public sealed class ClaimDiagnosticToolsTests
     {
         // Arrange
         Mock<IClaimQueryService> queryServiceMock = new Mock<IClaimQueryService>(MockBehavior.Strict);
+        Mock<IRunbookSearchService> runbookSearchMock = new Mock<IRunbookSearchService>(MockBehavior.Strict);
 
         ClaimDto expectedClaimDto = new ClaimDto(
             ExpectedClaimId,
@@ -58,7 +65,7 @@ public sealed class ClaimDiagnosticToolsTests
                 CancellationToken.None))
             .ReturnsAsync(expectedClaimDto);
 
-        ClaimDiagnosticTools sut = new ClaimDiagnosticTools(queryServiceMock.Object);
+        ClaimDiagnosticTools sut = new ClaimDiagnosticTools(queryServiceMock.Object, runbookSearchMock.Object);
 
         // Act
         ClaimDiagnosticLookupDto actualResult = await sut.GetClaimByNumberAsync(
@@ -70,6 +77,9 @@ public sealed class ClaimDiagnosticToolsTests
         Assert.Equal(NormalizedExistingClaimNumber, actualResult.RequestedClaimNumber);
         Assert.Equal(ExpectedFoundMessage, actualResult.DiagnosticMessage);
         Assert.Equal(expectedClaimDto, actualResult.Claim);
+        Assert.Equal(ExpectedClaimId, sut.LastConsultedClaimId);
+        Assert.Single(sut.GetInvokedTools());
+        Assert.Equal(ClaimDiagnosticTools.GetClaimByNumberToolName, sut.GetInvokedTools()[0]);
 
         queryServiceMock.Verify(
             service => service.GetByClaimNumberAsync(
@@ -84,6 +94,7 @@ public sealed class ClaimDiagnosticToolsTests
     {
         // Arrange
         Mock<IClaimQueryService> queryServiceMock = new Mock<IClaimQueryService>(MockBehavior.Strict);
+        Mock<IRunbookSearchService> runbookSearchMock = new Mock<IRunbookSearchService>(MockBehavior.Strict);
 
         queryServiceMock
             .Setup(service => service.GetByClaimNumberAsync(
@@ -92,7 +103,7 @@ public sealed class ClaimDiagnosticToolsTests
                 CancellationToken.None))
             .ReturnsAsync((ClaimDto?)null);
 
-        ClaimDiagnosticTools sut = new ClaimDiagnosticTools(queryServiceMock.Object);
+        ClaimDiagnosticTools sut = new ClaimDiagnosticTools(queryServiceMock.Object, runbookSearchMock.Object);
 
         // Act
         ClaimDiagnosticLookupDto actualResult = await sut.GetClaimByNumberAsync(
@@ -104,6 +115,7 @@ public sealed class ClaimDiagnosticToolsTests
         Assert.Equal(NonExistentClaimNumber, actualResult.RequestedClaimNumber);
         Assert.Equal(ExpectedNotFoundMessage, actualResult.DiagnosticMessage);
         Assert.Null(actualResult.Claim);
+        Assert.Null(sut.LastConsultedClaimId);
 
         queryServiceMock.Verify(
             service => service.GetByClaimNumberAsync(
@@ -118,6 +130,7 @@ public sealed class ClaimDiagnosticToolsTests
     {
         // Arrange
         Mock<IClaimQueryService> queryServiceMock = new Mock<IClaimQueryService>(MockBehavior.Strict);
+        Mock<IRunbookSearchService> runbookSearchMock = new Mock<IRunbookSearchService>(MockBehavior.Strict);
 
         ClaimErrorSummaryDto rejectedClaimSummary = new ClaimErrorSummaryDto(
             RejectedClaimId,
@@ -153,7 +166,7 @@ public sealed class ClaimDiagnosticToolsTests
             .Setup(service => service.GetRecentFailedClaimsAsync(ExpectedMaxResults, CancellationToken.None))
             .ReturnsAsync(expectedSummaries);
 
-        ClaimDiagnosticTools sut = new ClaimDiagnosticTools(queryServiceMock.Object);
+        ClaimDiagnosticTools sut = new ClaimDiagnosticTools(queryServiceMock.Object, runbookSearchMock.Object);
 
         // Act
         IReadOnlyList<ClaimErrorSummaryDto> actualSummaries = await sut.GetRecentFailedClaimsAsync(
@@ -167,6 +180,49 @@ public sealed class ClaimDiagnosticToolsTests
 
         queryServiceMock.Verify(
             service => service.GetRecentFailedClaimsAsync(ExpectedMaxResults, CancellationToken.None),
+            Times.Once());
+    }
+
+    [Fact]
+    public async Task SearchRunbooksAsync_WhenQueryIsValid_DelegatesToRunbookSearchServiceAndRecordsToolCall()
+    {
+        // Arrange
+        Mock<IClaimQueryService> queryServiceMock = new Mock<IClaimQueryService>(MockBehavior.Strict);
+        Mock<IRunbookSearchService> runbookSearchMock = new Mock<IRunbookSearchService>(MockBehavior.Strict);
+
+        RunbookChunkDto expectedChunk = new RunbookChunkDto(
+            ExpectedRunbookFile,
+            ExpectedRunbookSection,
+            ExpectedRunbookContent,
+            ExpectedSimilarityScore);
+
+        List<RunbookChunkDto> expectedChunks = new List<RunbookChunkDto> { expectedChunk };
+
+        runbookSearchMock
+            .Setup(service => service.SearchAsync(
+                TrimmedRunbookQuery,
+                ClaimDiagnosticTools.DefaultRunbookTopK,
+                CancellationToken.None))
+            .ReturnsAsync(expectedChunks);
+
+        ClaimDiagnosticTools sut = new ClaimDiagnosticTools(queryServiceMock.Object, runbookSearchMock.Object);
+
+        // Act
+        IReadOnlyList<RunbookChunkDto> actualChunks = await sut.SearchRunbooksAsync(
+            RawRunbookQuery,
+            CancellationToken.None);
+
+        // Assert
+        Assert.Single(actualChunks);
+        Assert.Equal(expectedChunk, actualChunks[0]);
+        Assert.Single(sut.GetInvokedTools());
+        Assert.Equal(ClaimDiagnosticTools.SearchRunbooksToolName, sut.GetInvokedTools()[0]);
+
+        runbookSearchMock.Verify(
+            service => service.SearchAsync(
+                TrimmedRunbookQuery,
+                ClaimDiagnosticTools.DefaultRunbookTopK,
+                CancellationToken.None),
             Times.Once());
     }
 }

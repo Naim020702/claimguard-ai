@@ -38,8 +38,7 @@ namespace ClaimGuard.Infrastructure.Persistence.Migrations
 
                     b.Property<string>("Details")
                         .IsRequired()
-                        .HasMaxLength(1000)
-                        .HasColumnType("nvarchar(1000)");
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("PerformedBy")
                         .IsRequired()

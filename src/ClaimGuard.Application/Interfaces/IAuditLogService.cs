@@ -11,4 +11,8 @@ public interface IAuditLogService
     Task<IReadOnlyList<AuditLogDto>> GetByClaimIdAsync(
         Guid claimId,
         CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<AuditLogDto>> GetRecentAsync(
+        int maxResults,
+        CancellationToken cancellationToken = default);
 }

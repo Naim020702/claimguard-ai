@@ -22,7 +22,7 @@ public sealed class AuditLogConfiguration : IEntityTypeConfiguration<AuditLog>
 
         builder.Property(auditLog => auditLog.Details)
             .IsRequired()
-            .HasMaxLength(1000);
+            .HasColumnType("nvarchar(max)");
 
         builder.Property(auditLog => auditLog.TimestampUtc)
             .IsRequired();

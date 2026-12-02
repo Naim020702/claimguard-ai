@@ -22,6 +22,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\ClaimGuard.Domain\ClaimGuard.Domain.csproj" />
     <ProjectReference Include="..\..\src\ClaimGuard.Application\ClaimGuard.Application.csproj" />
+    <ProjectReference Include="..\..\src\ClaimGuard.Infrastructure\ClaimGuard.Infrastructure.csproj" />
   </ItemGroup>
 
 </Project>
